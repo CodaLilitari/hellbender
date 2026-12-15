@@ -406,14 +406,26 @@ static INT_PTR WINAPI hb_DialogBoxParamA(HINSTANCE hi, LPCSTR name, HWND parent,
     return r;
 }
 
-/* Load Game and Save Game As: the file dialog, and what it answered. */
-static BOOL WINAPI hb_GetOpenFileNameA(LPOPENFILENAMEA o) {
-    BOOL r;
-    printf("[filedialog] open in \"%s\" at %lu ms\n", o && o->lpstrInitialDir ? o->lpstrInitialDir : "", GetTickCount() - g_t0);
-    r = GetOpenFileNameA(o);
-    printf("[filedialog] -> %d \"%s\"\n", r, r && o->lpstrFile ? o->lpstrFile : "");
+/* Load Game and Save Game As: the file dialog, and what it answered.
+ * Windows moves the working folder to the one the file was picked in, and
+ * the game opens its archives by the .ini's relative paths
+ * (gamePodName=system\game.pod): after a save into data\, the next load
+ * stopped with "Unable to open POD file". So the folder is kept
+ * (OFN_NOCHANGEDIR, which the open dialog ignores) and put back after. */
+static BOOL file_dialog(BOOL (WINAPI* dialog)(LPOPENFILENAMEA), LPOPENFILENAMEA o, const char* what) {
+    char cwd[MAX_PATH];
+    DWORD n = GetCurrentDirectoryA(sizeof cwd, cwd);
+    BOOL had = o && (o->Flags & OFN_NOCHANGEDIR), r;
+    if (o) o->Flags |= OFN_NOCHANGEDIR;
+    printf("[filedialog] %s in \"%s\" at %lu ms\n", what, o && o->lpstrInitialDir ? o->lpstrInitialDir : "", GetTickCount() - g_t0);
+    r = dialog(o);
+    if (o && !had) o->Flags &= ~OFN_NOCHANGEDIR;     /* the rest of Flags is the dialog's answer */
+    if (n && n < sizeof cwd) SetCurrentDirectoryA(cwd);
+    printf("[filedialog] %s -> %d \"%s\"\n", what, r, r && o->lpstrFile ? o->lpstrFile : "");
     return r;
 }
+static BOOL WINAPI hb_GetOpenFileNameA(LPOPENFILENAMEA o) { return file_dialog(GetOpenFileNameA, o, "open"); }
+static BOOL WINAPI hb_GetSaveFileNameA(LPOPENFILENAMEA o) { return file_dialog(GetSaveFileNameA, o, "save"); }
 
 static BOOL WINAPI hb_GetVolumeInformationA(LPCSTR root, LPSTR label, DWORD nlabel, LPDWORD serial, LPDWORD maxlen,
                                             LPDWORD flags, LPSTR fs, DWORD nfs) {
@@ -608,6 +620,7 @@ static void redirect_calls(void) {
     native32_redirect("GetVolumeInformationA", (void*)hb_GetVolumeInformationA);
     native32_redirect("GetDriveTypeA", (void*)hb_GetDriveTypeA);
     native32_redirect("GetOpenFileNameA", (void*)hb_GetOpenFileNameA);
+    native32_redirect("GetSaveFileNameA", (void*)hb_GetSaveFileNameA);
     native32_redirect("InvalidateRect", (void*)hb_InvalidateRect);
     native32_redirect("InvalidateRgn", (void*)hb_InvalidateRgn);
     native32_redirect("RedrawWindow", (void*)hb_RedrawWindow);
