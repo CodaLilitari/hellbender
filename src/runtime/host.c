@@ -497,7 +497,7 @@ static BOOL CALLBACK find_dialog(HWND w, LPARAM out) {
     DWORD pid;
     char cls[16];
     GetWindowThreadProcessId(w, &pid);
-    if (pid == GetCurrentProcessId() && GetClassNameA(w, cls, sizeof cls) && !strcmp(cls, "#32770")) {
+    if (pid == GetCurrentProcessId() && IsWindowVisible(w) && GetClassNameA(w, cls, sizeof cls) && !strcmp(cls, "#32770")) {
         *(HWND*)out = w;
         return FALSE;
     }
@@ -510,11 +510,16 @@ static BOOL CALLBACK find_window(HWND w, LPARAM out) {
     return TRUE;
 }
 
-/* A dialog's focused control while one is up, else the focus, else the game's window. */
+/* A shown dialog's focused control while one is up, else the game's frame
+ * while it is shown, else any shown window of this process, else the frame.
+ * The frame comes before the others: on Windows 11 a visible window of this
+ * process that is not the game's (the input indicator's
+ * UAC_InputIndicatorOverlayWnd) came first and took the keys. */
 static HWND key_window(void) {
     HWND w = NULL;
     GUITHREADINFO gi = { sizeof gi };
     EnumWindows(find_dialog, (LPARAM)&w);
+    if (!w && g_wnd && IsWindowVisible(g_wnd)) w = g_wnd;
     if (!w) EnumWindows(find_window, (LPARAM)&w);
     if (!w) w = g_wnd;
     if (w && GetGUIThreadInfo(GetWindowThreadProcessId(w, NULL), &gi) && gi.hwndFocus &&
