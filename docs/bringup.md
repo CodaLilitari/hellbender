@@ -38,9 +38,10 @@ aliases), 87.9% byte coverage and 0 lift errors. The first run then hit
 - **RTTI seeds alone did not fix it:** 620 vtable slots, but none of these
   four.
 - **The fix:** `catalog.py` also seeds every pointer in data that lands just
-  past such padding (1,105 of them).
+  past such padding (1,105 of them), or just past a `ret imm16` (`c2 04 00`),
+  which MSVC follows with no padding at all (526 more).
 
-With both seed sets, the lift has 9,361 dispatch entries, 87.9% coverage and
+With both seed sets, the lift has 9,362 dispatch entries, 87.9% coverage and
 0 errors, and no unresolved ICALL is left at startup.
 
 ## 2. The host (Windows)

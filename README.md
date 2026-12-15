@@ -18,7 +18,7 @@ multiplayer are untested, and there is no Linux build yet.
 | Stage | State |
 |---|---|
 | Version recompiled | `HELLBEND.EXE`, 1,685,504 bytes, MS Link 3.10, MFC 4; byte-identical to the retail disc's; no copy protection in the file |
-| Lift | 9,361 functions in the dispatch table, 87.9% of `.text`, **0 errors**; pcrecomp `cpp/rtti.py`, `disasm32` and `drive32`, no IDA |
+| Lift | 9,362 functions in the dispatch table, 87.9% of `.text`, **0 errors**; pcrecomp `cpp/rtti.py`, `disasm32` and `drive32`, no IDA |
 | Windows | `runtime/native32`: the title, New Game (F2), the movies, and mission 1 in flight, headless on the test VM |
 | Window | pcrecomp's presenter: any window size, `--res` for the game's screen, F11/Alt+Enter or the game's own F4, F10, `hellbender-recomp.ini`; `--classic` is the game's own windows |
 | Pad | an XInput pad as the game's joystick (its own flight model and bindings), proven with `--fake-pad` |
@@ -115,7 +115,7 @@ build.cmd                  & rem build\hellbender.exe
 build\hellbender.exe --run
 ```
 
-The last line of `run_lift.py` should read `9361 functions in the dispatch
+The last line of `run_lift.py` should read `9362 functions in the dispatch
 table, lift errors 0`. `build\hellbender.exe` without `--run` maps and binds
 the game, then stops.
 

@@ -21,9 +21,25 @@ WORK = os.path.join(ROOT, 'work')
 
 # What MSVC 4 pads between functions with: lea ecx,[ecx] / lea esp,[esp] /
 # lea ebx,[ebx] / lea esp,[esp+0] / mov eax,eax / int3 / nop, or the
-# previous function's ret.
+# previous function's ret. A ret imm16 (c2 04 00) has no padding after it
+# at all: _after_pad takes that too.
 PADS = (b'\x8d\x49\x00', b'\x8d\xa4\x24\x00\x00\x00\x00', b'\x8d\x9b\x00\x00\x00\x00', b'\x8d\x64\x24\x00',
         b'\x8b\xc0', b'\xcc', b'\x90', b'\xc3')
+
+
+def _after_pad(prev):
+    """True when the bytes before a code address end with padding or a ret.
+
+    MSVC puts the next function, or a C++ unwind funclet, straight after a
+    ret imm16 (stdcall, thiscall: c2 04 00), with no padding between. A
+    funclet there was an alias of the function before, where one after a
+    plain ret is a start, and the ID_WINDOW_NEW handler a message map names
+    at 0x0049E0E0 was not in the catalog at all.
+    """
+    if prev.endswith(PADS):
+        return True
+    # ret imm16 (0xc2 lo hi): stack-aligned callee-clean return with 0 padding bytes
+    return len(prev) >= 3 and prev[-3] == 0xc2 and (prev[-2] & 3) == 0 and prev[-1] == 0x00
 
 
 def padded_pointers(exe):
@@ -47,7 +63,7 @@ def padded_pointers(exe):
         lo = x.VirtualAddress
         for o in range(lo, lo + min(x.SizeOfRawData, x.Misc_VirtualSize) - 3, 4):
             v = int.from_bytes(img[o:o + 4], 'little')
-            if any(a <= v < b for a, b in code) and img[v - base - 8:v - base].endswith(PADS):
+            if any(a <= v < b for a, b in code) and _after_pad(img[v - base - 8:v - base]):
                 out.add(v)
     return out
 
