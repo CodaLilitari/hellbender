@@ -17,6 +17,8 @@
 #endif
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <errno.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -653,14 +655,15 @@ static hle_menu_item_t g_f10_res[4];
 static hle_menu_item_t g_f10_root[7];
 
 static void on_settings_changed(const char *scale, int bars, int fullscreen) {
-    if (scale && hb_config_valid_scale(scale)) {
+    if (scale && hb_config_valid_scale(scale) && strcmp(scale, g_cfg.scale)) {
         snprintf(g_cfg.scale, sizeof g_cfg.scale, "%s", scale);
         snprintf(g_cfg_saved.scale, sizeof g_cfg_saved.scale, "%s", scale);
     }
-    g_cfg.bars_blur = bars != 0;
-    g_cfg_saved.bars_blur = bars != 0;
-    g_cfg.fullscreen = fullscreen != 0;
-    g_cfg_saved.fullscreen = fullscreen != 0;
+    /* F11/F12 report all fields, including unrelated CLI overrides. */
+    if (g_cfg.bars_blur != (bars != 0))
+        g_cfg_saved.bars_blur = g_cfg.bars_blur = bars != 0;
+    if (g_cfg.fullscreen != (fullscreen != 0))
+        g_cfg_saved.fullscreen = g_cfg.fullscreen = fullscreen != 0;
     update_menu_bar_visibility();
     if (!g_headless) hb_config_save(&g_cfg_saved);
 }
@@ -902,6 +905,35 @@ static void absolute(const char *p, char *out) {
     if (n < 0 || n >= PATH_MAX) out[0] = 0;
 }
 
+/* Script times become 32-bit milliseconds in script_event. Reject a partial
+ * event rather than leaving text in the next key's slot. */
+static int parse_event(ev_t *ev, const char *s, int key) {
+    char *end;
+    errno = 0;
+    if (key) {
+        unsigned long vk = strtoul(s, &end, 0);
+        if (errno || end == s || *end != '@' || vk == 0 || vk > 255) return 0;
+        ev->vk = (uint32_t)vk;
+        ev->ms = 150;
+        s = end + 1;
+    } else {
+        size_t n = strspn(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789");
+        if (!n || n >= sizeof ev->text || s[n] != '@') return 0;
+        memcpy(ev->text, s, n);
+        ev->text[n] = '\0';
+        s += n + 1;
+    }
+    ev->t = strtod(s, &end);
+    if (errno || end == s || !isfinite(ev->t) || ev->t < 0 || ev->t > UINT32_MAX / 1000.0) return 0;
+    if (key && *end == ':') {
+        s = end + 1;
+        unsigned long ms = strtoul(s, &end, 10);
+        if (errno || !isdigit((unsigned char)*s) || ms > UINT32_MAX / 1000u) return 0;
+        ev->ms = (uint32_t)ms;
+    }
+    return *end == '\0';
+}
+
 static int set_start(const char *name) {
     static const struct { const char *name; uint32_t id; } starts[] = {
         { "dialog", 0 }, { "menu", 1240 }, { "new", 6006 }, { "multiplayer", 6007 },
@@ -999,11 +1031,14 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--shot") && i + 2 < argc && g_nev < MAX_EVENTS) {
             g_ev[g_nev].t = atof(argv[++i]);
             absolute(argv[++i], g_ev[g_nev++].file);
-        } else if (!strcmp(argv[i], "--key") && i + 1 < argc && g_nev < MAX_EVENTS) {
-            g_ev[g_nev].ms = 150;
-            if (sscanf(argv[++i], "%i@%lf:%u", (int *)&g_ev[g_nev].vk, &g_ev[g_nev].t, &g_ev[g_nev].ms) >= 2) g_nev++;
-        } else if (!strcmp(argv[i], "--type") && i + 1 < argc && g_nev < MAX_EVENTS) {
-            if (sscanf(argv[++i], "%31[A-Za-z0-9]@%lf", g_ev[g_nev].text, &g_ev[g_nev].t) == 2) g_nev++;
+        } else if ((!strcmp(argv[i], "--key") || !strcmp(argv[i], "--type")) &&
+                   i + 1 < argc && g_nev < MAX_EVENTS) {
+            if (!parse_event(&g_ev[g_nev], argv[i + 1], !strcmp(argv[i], "--key"))) {
+                fprintf(stderr, "invalid %s event: %s\n", argv[i], argv[i + 1]);
+                return 1;
+            }
+            i++;
+            g_nev++;
         } else {
             usage();
             return !strcmp(argv[i], "--help") || !strcmp(argv[i], "-h") ? 0 : 1;

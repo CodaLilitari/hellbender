@@ -913,6 +913,17 @@ static void pad_command(int id) {
     present_ini_set_int("hellbender", "pad", g_pad_on);
 }
 
+/* native32_headless returns -1 both in the child and on launch failure.
+ * Only the child running on the toolkit's private desktop may continue. */
+static int on_headless_desktop(void) {
+    static const char prefix[] = "native32-headless-";
+    char expected[64], actual[64];
+    DWORD needed, n = GetEnvironmentVariableA("NATIVE32_HEADLESS", expected, sizeof expected);
+    if (n < sizeof prefix || n >= sizeof expected || strncmp(expected, prefix, sizeof prefix - 1)) return 0;
+    return GetUserObjectInformationA(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME,
+                                     actual, sizeof actual, &needed) && !strcmp(actual, expected);
+}
+
 static int host_main(int argc, char** argv) {
     const char* game = "game";
     const char* wav = NULL;
@@ -929,8 +940,14 @@ static int host_main(int argc, char** argv) {
             (!strcmp(argv[i], "--headless") && !GetEnvironmentVariableA("PCRECOMP_MUTE", NULL, 0)))
             SetEnvironmentVariableA("PCRECOMP_MUTE", "1");
     for (int i = 1; i < argc; i++) {
-        int rc;
-        if (!strcmp(argv[i], "--headless") && (rc = native32_headless()) >= 0) return rc;
+        if (strcmp(argv[i], "--headless")) continue;
+        int rc = native32_headless();
+        if (rc >= 0) return rc;
+        if (!on_headless_desktop()) {
+            fprintf(stderr, "[headless] cannot verify the private desktop; refusing to run\n");
+            return 1;
+        }
+        break;
     }
     present_load_settings();
     present_ini_get("display", "resolution", "640x480", res, sizeof res);

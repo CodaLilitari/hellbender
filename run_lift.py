@@ -8,11 +8,13 @@ file only names the inputs and writes the dispatch table.
     py -3 tools/catalog.py     # first: the function catalog
     py -3 run_lift.py
 
-The toolkit is ../pcrecomp (pcrecomp's main branch), or PCRECOMP: the same
+The toolkit is ../pcrecomp (hellbender-linux-needs), or PCRECOMP: the same
 knob CMakeLists.txt and the setup scripts have, so the lifter and the runtime
 header always come from one tree.
 """
 import argparse
+import hashlib
+from pathlib import Path
 import json
 import os
 import sys
@@ -22,8 +24,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PCR = os.environ.get('PCRECOMP', os.path.join(HERE, '..', 'pcrecomp'))
 if not os.path.exists(os.path.join(PCR, 'tools', 'lift', 'drive32.py')):
     sys.exit('pcrecomp not found at %s, or too old (no tools/lift/drive32.py):\n'
-             '  git clone https://github.com/sp00nznet/pcrecomp %s\n'
-             'or set PCRECOMP to a checkout of its main branch.' % (PCR, os.path.join(HERE, '..', 'pcrecomp')))
+             '  git clone -b hellbender-linux-needs https://github.com/CodaLilitari/pcrecomp %s\n'
+             'or set PCRECOMP to a checkout of the hellbender-linux-needs branch.' % (PCR, os.path.join(HERE, '..', 'pcrecomp')))
 sys.path[:0] = [os.path.join(PCR, 'tools', 'lift'), os.path.join(PCR, 'tools', 'pe')]
 from drive32 import lift_image  # noqa: E402
 
@@ -42,12 +44,24 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--exe', default=os.path.join(HERE, 'game', 'HELLBEND.EXE'))
     ap.add_argument('--name', default='hellbender')
+    ap.add_argument('--if-needed', action='store_true', help='reuse a successful lift of the same inputs')
     a = ap.parse_args()
     t0 = time.time()
     cat = os.path.join(WORK, a.name + '.functions.json')
     if not os.path.exists(cat):
         sys.exit('no catalog -- run `py -3 tools/catalog.py` first')
     os.makedirs(OUT, exist_ok=True)
+    # The dispatch table alone can exist after a failed or interrupted lift.
+    stamp = Path(OUT, '.lift-complete')
+    digest = hashlib.sha256()
+    for src in (a.exe, cat, __file__, *sorted(Path(PCR, 'tools', 'lift').glob('*.py'))):
+        digest.update(hashlib.sha256(Path(src).read_bytes()).digest())
+    key = digest.hexdigest()
+    if (a.if_needed and stamp.exists() and stamp.read_text() == key
+            and Path(OUT, 'recomp_funcs.h').is_file() and Path(OUT, 'recomp_dispatch.c').is_file()):
+        print('Lift already complete (skipping).')
+        return 0
+    stamp.unlink(missing_ok=True)
     st, entries = lift_image(a.exe, cat, os.path.join(OUT, a.name))
     json.dump(st, open(os.path.join(WORK, a.name + '.lift_stats.json'), 'w'), indent=1)
     put(os.path.join(OUT, 'recomp_funcs.h'),
@@ -62,7 +76,10 @@ def main():
     print('  %d functions in the dispatch table, lift errors %d, unimplemented instructions %d, %.0fs'
           % (len(entries), st['errors'], sum(st['unimplemented'].values()), time.time() - t0))
     print('=' * 60)
-    return 1 if st['errors'] else 0
+    if st['errors']:
+        return 1
+    stamp.write_text(key)
+    return 0
 
 
 if __name__ == '__main__':

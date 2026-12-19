@@ -4,9 +4,8 @@
 #
 # It checks the tools, links your copy of the game (your Hellbender folder,
 # with HELLBEND.EXE and its PODs) as game\, catalogs HELLBEND.EXE, lifts it to
-# C, builds build\hellbender.exe and leaves a shortcut to it in this folder. Each step is
-# skipped when its output already exists (-Force redoes them), so a rerun after
-# a failure resumes. Everything it does goes to setup.log.
+# C, builds build\hellbender.exe and leaves a shortcut to it in this folder. Catalog and lift
+# reuse successful results unless -Force is set. The build is incremental. Everything it does goes to setup.log.
 #
 #   -GameDir <folder with HELLBEND.EXE>      skip the question (-Game works too)
 #   -Yes                                     answer yes to every install question
@@ -168,7 +167,7 @@ Step 2 "Linking your copy of the game as game\"
 function Is-HB($d) {
   (Test-Path (Join-Path $d 'HELLBEND.EXE')) -and (Test-Path (Join-Path $d 'system\STARTUP.POD'))
 }
-if ((Is-HB 'game') -and -not $Force) {
+if ((Is-HB 'game') -and -not $Game) {
   Say "  Already there (skipping)."
 } else {
   $Game = $Game.Trim('"', ' ')
@@ -184,26 +183,31 @@ if ((Is-HB 'game') -and -not $Force) {
     $Game = (Read-Host "  Where is Hellbender? The folder with HELLBEND.EXE").Trim('"', ' ')
   }
   if (-not (Is-HB $Game)) { Fail "$Game has no HELLBEND.EXE with system\STARTUP.POD. Point it at your Hellbender folder." }
-  if (Test-Path 'game') { Run "Removing the old game link" @('cmd', '/d', '/c', 'rmdir', 'game') }
-  Run "Linking game -> $Game" @('cmd', '/d', '/c', 'mklink', '/J', 'game', $Game)
+  $Game = (Get-Item -LiteralPath $Game).FullName
+  $existing = Get-Item -LiteralPath 'game' -Force -ErrorAction SilentlyContinue
+  if ($existing -and $existing.FullName -ne $Game -and $existing.Target -notcontains $Game) {
+    if ($existing.LinkType -ne 'Junction') { Fail "game is not a junction. Move it yourself before relinking." }
+    [System.IO.Directory]::Delete($existing.FullName, $false)
+    $existing = $null
+  }
+  if (-not $existing) {
+    New-Item -ItemType Junction -Path 'game' -Target $Game | Out-Null
+  }
 }
 if (-not (Test-Path 'game\system\GAME.POD')) { Say "  No system\GAME.POD in the game folder: the game will want its CD in the drive." 'Yellow' }
 if (-not (Test-Path 'game\system\Story')) { Say "  No system\Story (the movies) in the game folder: they play from the CD, or not at all." 'Yellow' }
 
 # ---------------------------------------------------------------- catalog
 Step 3 "Finding every function (about a minute)"
-if ((Test-Path 'work\hellbender.functions.json') -and -not $Force) { Say "  Already done (skipping)." }
-else { Run "Disassembling HELLBEND.EXE" ($pyargs + @('tools\catalog.py', '--force')) }
+$catalogArgs = @('tools\catalog.py')
+$liftArgs = @('run_lift.py')
+if ($Force) { $catalogArgs += '--force' } else { $liftArgs += '--if-needed' }
+Run "Checking the function catalog" ($pyargs + $catalogArgs)
 
-# ---------------------------------------------------------------- lift
 Step 4 "Recompiling to C, then building build\hellbender.exe (several minutes)"
-if ((Test-Path 'src\recomp\gen\recomp_dispatch.c') -and -not $Force) { Say "  Lift already done (skipping)." }
-else { Run "Lifting" ($pyargs + @('run_lift.py')) }
-if ((Test-Path 'build\hellbender.exe') -and -not $Force) { Say "  Already built (skipping)." }
-else {
-  $env:PCRECOMP = ($Toolkit -replace '\\', '/')
-  Run "Compiling" @('cmd', '/d', '/c', "`"$Root\build.cmd`"")
-}
+Run "Checking the lift" ($pyargs + $liftArgs)
+$env:PCRECOMP = ($Toolkit -replace '\\', '/')
+Run "Compiling" @('cmd', '/d', '/c', "`"$Root\build.cmd`"")
 
 # ---------------------------------------------------------------- shortcut
 Step 5 "Making the shortcut"

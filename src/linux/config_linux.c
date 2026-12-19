@@ -8,6 +8,8 @@
  */
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,6 +100,7 @@ int hb_config_load(hb_config_t *cfg) {
     ensure_path();
     FILE *f = fopen(g_ini_path, "r");
     if (!f) return 0;
+    int have_pad = 0;
     char line[512], sec[64] = "";
     while (fgets(line, sizeof line, f)) {
         char *s = trim(line);
@@ -131,9 +134,11 @@ int hb_config_load(hb_config_t *cfg) {
             } else if (!strcasecmp(key, "fullscreen")) {
                 cfg->fullscreen = parse_bool(val, cfg->fullscreen);
             }
-        } else if (!strcasecmp(sec, "pad") || !strcasecmp(sec, "hellbender")) {
-            if (!strcasecmp(key, "pad") || !strcasecmp(key, "enabled"))
+        } else if (!strcasecmp(sec, "pad") || (!have_pad && !strcasecmp(sec, "hellbender"))) {
+            if (!strcasecmp(key, "pad") || !strcasecmp(key, "enabled")) {
                 cfg->pad_enabled = parse_bool(val, cfg->pad_enabled);
+                if (!strcasecmp(sec, "pad")) have_pad = 1;  /* [hellbender] is a fallback */
+            }
         }
     }
     fclose(f);
@@ -143,32 +148,85 @@ int hb_config_load(hb_config_t *cfg) {
     return 1;
 }
 
+/* Keep Windows settings, comments and unknown keys. Emit each set of
+ * Linux keys once, even if an older INI contains duplicate sections. */
+static void write_section(FILE *f, int section, const hb_config_t *cfg) {
+    if (section == 1)
+        fprintf(f, "[display]\nresolution=%dx%d\nscale=%s\nbars=%s\nfullscreen=%d\n",
+                cfg->width, cfg->height, cfg->scale[0] ? cfg->scale : "sharp",
+                cfg->bars_blur ? "blur" : "black", cfg->fullscreen != 0);
+    else
+        fprintf(f, "[pad]\npad=%d\n", cfg->pad_enabled != 0);
+}
+
+static int update_ini(FILE *in, FILE *out, const hb_config_t *cfg) {
+    char *line = NULL;
+    size_t capacity = 0;
+    int section = 0, written = 0;
+    while (in && getline(&line, &capacity, in) >= 0) {
+        char *copy = strdup(line);
+        if (!copy) { free(line); return 0; }
+        char *s = trim(copy), *end;
+        int keep = 1;
+        if (*s == '[' && (end = strchr(s, ']'))) {
+            *end = 0;
+            s = trim(s + 1);
+            section = !strcasecmp(s, "display") ? 1 : !strcasecmp(s, "pad") ? 2 : 0;
+            if (section && !(written & section)) {
+                write_section(out, section, cfg);
+                written |= section;
+                keep = 0;
+            }
+        } else if (section && (end = strchr(s, '='))) {
+            *end = 0;
+            s = trim(s);
+            if (section == 1)
+                keep = strcasecmp(s, "resolution") && strcasecmp(s, "scale") &&
+                       strcasecmp(s, "bars") && strcasecmp(s, "fullscreen");
+            else
+                keep = strcasecmp(s, "pad") && strcasecmp(s, "enabled");
+        }
+        free(copy);
+        if (keep) fputs(line, out);
+    }
+    free(line);
+    if (in && (!feof(in) || ferror(in))) return 0;
+    for (int k = 1; k <= 2; k++) {
+        if (written & k) continue;
+        if (in || k == 2) fputc('\n', out);
+        write_section(out, k, cfg);
+    }
+    return !ferror(out);
+}
+
 int hb_config_save(const hb_config_t *cfg) {
     if (!cfg) return 0;
     ensure_path();
-    FILE *f = fopen(g_ini_path, "w");
-    if (!f) {
-        fprintf(stderr, "[config] cannot write %s\n", g_ini_path);
-        return 0;
+    char tmp[PATH_MAX + 16], target[PATH_MAX];
+    const char *path = realpath(g_ini_path, target) ? target : g_ini_path;
+    FILE *in = fopen(path, "r");
+    if (!in && errno != ENOENT) goto failed;
+    snprintf(tmp, sizeof tmp, "%s.tmp.XXXXXX", path);
+    int fd = mkstemp(tmp);
+    FILE *out = fd < 0 ? NULL : fdopen(fd, "w");
+    if (!out) {
+        if (in) fclose(in);
+        if (fd >= 0) { close(fd); unlink(tmp); }
+        goto failed;
     }
-    fprintf(f,
-            "; Hellbender recompilation settings\n"
-            "[display]\n"
-            "resolution=%dx%d\n"
-            "scale=%s\n"
-            "bars=%s\n"
-            "fullscreen=%d\n"
-            "\n"
-            "[pad]\n"
-            "pad=%d\n",
-            cfg->width, cfg->height,
-            cfg->scale[0] ? cfg->scale : "sharp",
-            cfg->bars_blur ? "blur" : "black",
-            cfg->fullscreen ? 1 : 0,
-            cfg->pad_enabled ? 1 : 0);
-    fclose(f);
+    struct stat st;
+    if (in && !fstat(fileno(in), &st)) fchmod(fd, st.st_mode & 0777);
+    int ok = update_ini(in, out, cfg);
+    if (in) fclose(in);
+    if (fclose(out) || !ok || rename(tmp, path)) {
+        unlink(tmp);
+        goto failed;
+    }
     fprintf(stderr, "[config] saved %s (%dx%d, scale=%s, bars=%s, fullscreen=%d, pad=%d)\n",
             g_ini_path, cfg->width, cfg->height, cfg->scale,
             cfg->bars_blur ? "blur" : "black", cfg->fullscreen, cfg->pad_enabled);
     return 1;
+failed:
+    fprintf(stderr, "[config] cannot update %s\n", g_ini_path);
+    return 0;
 }

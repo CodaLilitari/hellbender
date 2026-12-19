@@ -1,6 +1,6 @@
 /*
  * pad.c - an Xbox controller for Hellbender, through the game's own joystick
- * code: WINMM's joyGetNumDevs / joyGetDevCapsA / joyGetPos answer with the
+ * code: WINMM's joyGetNumDevs / joyGetDevCapsA / joyGetPos / joyGetPosEx answer with the
  * pad (pcrecomp's present_pad_read: XInput, the first pad, only while the
  * window is in front), so the game's analog flight model and its own button
  * bindings (HELLBEND.INI [Control], the same as Fury3's) apply. A real joystick still works when no
@@ -85,15 +85,35 @@ static UINT axis(float v) {
     return (UINT)(r < 0 ? 0 : r > 65535 ? 65535 : r);
 }
 
-static MMRESULT WINAPI hb_joyGetPos(UINT id, LPJOYINFO ji) {
+static int pad_position(UINT id, LPJOYINFO ji) {
     present_pad p;
-    if (!pad_now(&p) || id != 0 || !ji) return joyGetPos(id, ji);
+    if (id != 0 || !ji || !pad_now(&p)) return 0;
     ji->wXpos = axis(p.lx), ji->wYpos = axis(p.ly), ji->wZpos = 32767;
     ji->wButtons = 0;
     if ((p.buttons & PRESENT_PAD_A) || p.rt > 0.5f) ji->wButtons |= JOY_BUTTON1;
     if (p.buttons & PRESENT_PAD_B) ji->wButtons |= JOY_BUTTON2;
     if (p.buttons & PRESENT_PAD_LB) ji->wButtons |= JOY_BUTTON3;   /* buttonThrottleDown=4 */
     if (p.buttons & PRESENT_PAD_RB) ji->wButtons |= JOY_BUTTON4;   /* buttonThrottleUp=8 */
+    return 1;
+}
+
+static MMRESULT WINAPI hb_joyGetPos(UINT id, LPJOYINFO ji) {
+    return pad_position(id, ji) ? JOYERR_NOERROR : joyGetPos(id, ji);
+}
+
+/* The retail game resolves joyGetPosEx at 0x45BE30 and calls through
+ * [0x50C8D8] at 0x45BFE8. joyGetPos is only its fallback. */
+static MMRESULT WINAPI hb_joyGetPosEx(UINT id, LPJOYINFOEX ji) {
+    JOYINFO pos;
+    if (!ji || ji->dwSize < sizeof *ji || !pad_position(id, &pos)) return joyGetPosEx(id, ji);
+    ji->dwXpos = pos.wXpos;
+    ji->dwYpos = pos.wYpos;
+    ji->dwZpos = ji->dwRpos = ji->dwUpos = ji->dwVpos = pos.wZpos;
+    ji->dwButtons = pos.wButtons;
+    ji->dwButtonNumber = 0;
+    for (UINT b = pos.wButtons; b; b &= b - 1) ji->dwButtonNumber++;
+    ji->dwPOV = JOY_POVCENTERED;
+    ji->dwReserved1 = ji->dwReserved2 = 0;
     return JOYERR_NOERROR;
 }
 
@@ -108,6 +128,7 @@ void pad_redirect(void) {
     native32_redirect("joyGetNumDevs", (void*)hb_joyGetNumDevs);
     native32_redirect("joyGetDevCapsA", (void*)hb_joyGetDevCapsA);
     native32_redirect("joyGetPos", (void*)hb_joyGetPos);
+    native32_redirect("joyGetPosEx", (void*)hb_joyGetPosEx);
 }
 
 /* The keys: posted on a change, as the keyboard's are, to the window with

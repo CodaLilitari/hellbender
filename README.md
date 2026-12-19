@@ -67,7 +67,10 @@ Save/Open file dialog natively via SDL2.
   size with sharp, smooth, CRT, nearest, or integer scaling (`--scale`),
   blur or black sidebars (`--bars`), borderless fullscreen via F11,
   Alt+Enter, or the game's own F4, an F10 in-game settings overlay, and
-  persistent `hellbender-recomp.ini` beside the binary.
+  persistent `hellbender-recomp.ini` beside the Windows binary or in the
+  launch directory on Linux. On Linux, toggling fullscreen or cycling
+  filters saves the changed setting and keeps unrelated command-line
+  overrides temporary.
 - **High resolution:** `--res 1280x960` (any multiple-of-4 size up to
   `3840x2160`, or `[display] resolution` in `hellbender-recomp.ini`).
 - **Native Win95 UI on Linux:** opt-in `win32hle` Win95 compositor drawing
@@ -117,7 +120,16 @@ C is generated on your machine, into the gitignored `src/recomp/gen/`.
 Both setup scripts clone `CodaLilitari/pcrecomp` (`hellbender-linux-needs` by
 default; override with `PCRECOMP_URL` / `PCRECOMP_BRANCH`), verify required
 runtime symbols, link the game folder, catalog, lift, build, and create a
-launcher shortcut. Reruns skip completed steps cleanly.
+launcher shortcut. Setup reuses the function catalog and lift after a successful
+run with matching inputs. It always runs incremental CMake configuration and
+build. Use `--force` on Linux or `-Force` on Windows to regenerate both steps.
+If the two Hellbender projects are neighbours, set `PCRECOMP` separately for
+each one so they use the intended toolkit branches.
+
+Run `python -B tools/test_setup.py` to test recovery after a failed lift
+with synthetic inputs. This check requires only Python. On Linux,
+`tools/test_config.c` checks that writing the host settings preserves
+Windows options and custom sections. Its header gives the build command.
 
 **Windows:**
 
@@ -187,7 +199,7 @@ Linux (`build-linux/hellbender`):
 --res WxH                          render resolution, e.g. 1280x960 (320x200..3840x2160, multiples of 4)
 --scale MODE                       sharp | smooth | crt | nearest | integer
 --bars MODE                        blur | black
---fullscreen | --windowed          override fullscreen state (persisted in hellbender-recomp.ini)
+--fullscreen | --windowed          override fullscreen state for this run
 --classic                          (Windows) use the original 1996 Win32 windows
 --start MODE                       (Linux) dialog (default: drawn Quick Config 265) | menu | new |
                                    multiplayer | restore | demo | close
@@ -218,6 +230,22 @@ Headless & automated test options (supported on both hosts):
 - `--cmd ID@S`: (Windows) post `WM_COMMAND` `ID` at second `S`.
 - `--fake-pad S MS BUTTONS LX LY RX RY LT RT`: inject scripted gamepad input.
 - `--windows`, `--trace`: (Linux) log window tree with shots / trace HLE calls.
+
+### Windows controller regression check
+
+The game resolves `joyGetPosEx` at `0x45BE30` and calls it at `0x45BFE8`.
+The controller redirect supplies the same axes and buttons to that path
+and to the `joyGetPos` fallback. From an x86 Visual Studio tools prompt
+in a scratch directory, set `HB` to this checkout and `PCRECOMP` to the
+toolkit, then run
+
+```bat
+cl /nologo /D_CRT_SECURE_NO_WARNINGS /DRECOMP_FLAT_MEMORY /DRECOMP_LOCAL_REGS ^
+  /I"%HB%\src\runtime" /I"%PCRECOMP%\runtime" /I"%PCRECOMP%\runtime\native32" ^
+  /I"%PCRECOMP%\runtime\recomp32" "%HB%\tools\test_pad.c" "%HB%\src\runtime\pad.c" ^
+  winmm.lib user32.lib /Fe:pad-check.exe
+pad-check.exe
+```
 
 ## License
 

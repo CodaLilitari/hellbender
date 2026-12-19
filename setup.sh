@@ -10,7 +10,7 @@
 # settings there), clones pcrecomp beside this folder if it is missing,
 # catalogs and lifts HELLBEND.EXE, builds build-linux/hellbender, and leaves
 # Hellbender.sh here. A rerun skips the finished steps.
-set -e
+set -eo pipefail
 cd "$(dirname "$0")"
 ROOT=$PWD
 FORCE=0 YES=0
@@ -28,7 +28,6 @@ say()  { printf '%s\n' "$*"; }
 STEP=0 STEPS=5
 step() { STEP=$((STEP + 1)); printf '\n\033[36m[%d/%d] %s\033[0m\n' "$STEP" "$STEPS" "$*"; }
 fail() { printf '\n\033[31mSetup stopped: %s\033[0m\n' "$*" >&2; exit 1; }
-done_already() { [ "$FORCE" = 0 ] && [ -e "$1" ]; }
 
 step "Checking the tools"
 need=()
@@ -67,19 +66,26 @@ say "  pcrecomp: $PCRECOMP"
 
 step "Finding Hellbender"
 is_hb() { [ -f "$1/HELLBEND.EXE" ] && { [ -f "$1/system/GAME.POD" ] || [ -f "$1/SYSTEM/GAME.POD" ] || [ -f "$1/GAME.POD" ]; }; }
-if ! is_hb game || [ "$FORCE" = 1 ]; then
+if ! is_hb game || [ -n "$GAME_ARG" ]; then
   found=$GAME_ARG
   if [ -z "$found" ] && [ "$YES" = 0 ]; then read -r -p "  Where is Hellbender? The folder with HELLBEND.EXE: " found; fi
   [ -n "$found" ] && is_hb "$found" || fail "no Hellbender there: ./setup.sh --game-dir DIR (the folder with HELLBEND.EXE and system/GAME.POD; a small install leaves GAME.POD on the CD: copy the CD's system/GAME.POD in)"
-  ln -sfn "$(cd "$found" && pwd)" game
+  found=$(cd "$found" && pwd -P)
+  if ! [ game -ef "$found" ]; then
+    [ ! -e game ] || [ -L game ] || fail "game is a real folder; leave it in place or move it yourself before relinking"
+    ln -sfnT "$found" game
+  fi
 fi
 say "  game -> $(readlink game || echo game)"
 
 step "Cataloging HELLBEND.EXE (about a minute)"
-done_already work/hellbender.functions.json || python3 tools/catalog.py --force
+catalog_args=()
+lift_args=(--if-needed)
+if [ "$FORCE" = 1 ]; then catalog_args=(--force); lift_args=(); fi
+python3 tools/catalog.py "${catalog_args[@]}"
 
 step "Lifting (about a minute)"
-done_already src/recomp/gen/recomp_dispatch.c || python3 run_lift.py | tail -3
+python3 run_lift.py "${lift_args[@]}" | tail -3
 
 step "Building (several minutes)"
 sh ./build-linux.sh

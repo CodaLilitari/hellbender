@@ -10,6 +10,8 @@ recursive descent; no IDA. About a minute; skipped when the catalog exists.
     py -3 tools/catalog.py --exe X --name N   # another executable
 """
 import argparse
+import hashlib
+from pathlib import Path
 import json
 import os
 import subprocess
@@ -72,9 +74,13 @@ def main():
     if not os.path.exists(a.exe):
         sys.exit('no %s (game/ is your Hellbender folder: README, Getting Started)' % a.exe)
     cat = os.path.join(WORK, a.name + '.functions.json')
-    if os.path.exists(cat) and not a.force:
+    # Old catalogs can predate the ret imm16 fix or belong to a different install.
+    stamp = Path(cat + '.sha256')
+    key = hashlib.sha256(Path(a.exe).read_bytes() + Path(__file__).read_bytes()).hexdigest()
+    if not a.force and os.path.exists(cat) and stamp.exists() and stamp.read_text() == key:
         print('catalog already there (--force redoes it)')
         return 0
+    stamp.unlink(missing_ok=True)
     os.makedirs(WORK, exist_ok=True)
     logp = os.path.join(WORK, a.name + '.catalog.log')
     rtti = os.path.join(PCR, 'tools', 'cpp', 'rtti.py')
@@ -95,6 +101,7 @@ def main():
                           stdout=log, stderr=subprocess.STDOUT).returncode:
             print('disasm32 failed, see %s' % logp)
             return 1
+    stamp.write_text(key)
     for line in open(logp):
         if 'Functions:' in line or 'coverage' in line or line.startswith('[catalog]'):
             print(line.strip())
